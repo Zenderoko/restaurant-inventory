@@ -12,9 +12,45 @@ export function AdminPanel() {
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [showNewProduct, setShowNewProduct] = useState(false);
   const [showNewCategory, setShowNewCategory] = useState(false);
+  const [toast, setToast] = useState<{ message: string; show: boolean }>({ message: '', show: false });
+
+  const showToast = (message: string) => {
+    setToast({ message, show: true });
+    setTimeout(() => setToast({ message: '', show: false }), 3000);
+  };
+
+  const isPluralMatch = (name1: string, name2: string): boolean => {
+    const n1 = name1.toLowerCase().trim();
+    const n2 = name2.toLowerCase().trim();
+    if (n1 === n2) return true;
+    return n1 === n2 + 's' || n2 === n1 + 's' ||
+           n1 === n2 + 'es' || n2 === n1 + 'es' ||
+           n1 + 's' === n2 || n2 + 's' === n1 ||
+           n1 + 'es' === n2 || n2 + 'es' === n1;
+  };
+
+  const deleteProduct = async (id: string) => {
+    if (confirm('Eliminar producto?')) {
+      await supabase.from('products').delete().eq('id', id);
+      refetch();
+    }
+  };
+
+  const deleteCategory = async (id: string) => {
+    if (confirm('Eliminar categoria?')) {
+      await supabase.from('categories').delete().eq('id', id);
+      refetch();
+    }
+  };
 
   return (
     <div className="p-4 w-full">
+      {toast.show && (
+        <div className="fixed top-4 right-4 bg-yellow-500 text-white px-4 py-3 rounded-lg shadow-lg z-50 animate-fade-in">
+          {toast.message}
+        </div>
+      )}
+
       <h1 className="text-2xl font-bold mb-4">Administración</h1>
       
       <div className="flex gap-2 mb-4">
@@ -73,20 +109,21 @@ export function AdminPanel() {
             + Nueva Categoria
           </button>
           <div className="space-y-2">
-            {categories.map(cat => (
-              <div key={cat.id} className="flex justify-between items-center bg-white p-4 rounded shadow">
-                <div>
-                  <div className="font-bold">{cat.name}</div>
-                  <div className="text-sm text-gray-500">{cat.description}</div>
-                </div>
-                <div className="flex gap-2">
-                  <span className={`px-2 py-1 rounded text-white text-xs ${cat.is_active ? 'bg-green-500' : 'bg-red-500'}`}>
-                    {cat.is_active ? 'Activa' : 'Inactiva'}
-                  </span>
-                  <button onClick={() => setEditingCategory(cat)} className="text-blue-600 underline">Editar</button>
-                </div>
-              </div>
-            ))}
+             {categories.map(cat => (
+               <div key={cat.id} className="flex justify-between items-center bg-white p-4 rounded shadow">
+                 <div>
+                   <div className="font-bold">{cat.name}</div>
+                   <div className="text-sm text-gray-500">{cat.description}</div>
+                 </div>
+                 <div className="flex gap-2">
+                   <span className={`px-2 py-1 rounded text-white text-xs ${cat.is_active ? 'bg-green-500' : 'bg-red-500'}`}>
+                     {cat.is_active ? 'Activa' : 'Inactiva'}
+                   </span>
+                   <button onClick={() => setEditingCategory(cat)} className="text-blue-600 underline">Editar</button>
+                   <button onClick={() => deleteCategory(cat.id)} className="text-red-600 underline">Eliminar</button>
+                 </div>
+               </div>
+             ))}
           </div>
         </div>
       )}
@@ -95,6 +132,9 @@ export function AdminPanel() {
         <ProductForm 
           product={editingProduct} 
           categories={categories}
+          products={products}
+          showToast={showToast}
+          isPluralMatch={isPluralMatch}
           onSave={() => { setEditingProduct(null); setShowNewProduct(false); refetch(); }}
           onClose={() => { setEditingProduct(null); setShowNewProduct(false); }}
         />
@@ -103,6 +143,9 @@ export function AdminPanel() {
       {(editingCategory || showNewCategory) && (
         <CategoryForm 
           category={editingCategory} 
+          categories={categories}
+          showToast={showToast}
+          isPluralMatch={isPluralMatch}
           onSave={() => { setEditingCategory(null); setShowNewCategory(false); }}
           onClose={() => { setEditingCategory(null); setShowNewCategory(false); }}
         />
@@ -111,14 +154,7 @@ export function AdminPanel() {
   );
 }
 
-async function deleteProduct(id: string) {
-  if (confirm('Eliminar producto?')) {
-    await supabase.from('products').delete().eq('id', id);
-    window.location.reload();
-  }
-}
-
-function ProductForm({ product, categories, onSave, onClose }: { product: Product | null; categories: Category[]; onSave: () => void; onClose: () => void }) {
+function ProductForm({ product, categories, products, onSave, onClose, showToast, isPluralMatch }: { product: Product | null; categories: Category[]; products: Product[]; onSave: () => void; onClose: () => void; showToast: (msg: string) => void; isPluralMatch: (a: string, b: string) => boolean }) {
   const [name, setName] = useState(product?.name || '');
   const [description, setDescription] = useState(product?.description || '');
   const [price, setPrice] = useState(product?.price || 0);
@@ -129,6 +165,17 @@ function ProductForm({ product, categories, onSave, onClose }: { product: Produc
 
   const handleSave = async () => {
     setSaving(true);
+
+    if (!product) {
+      const existing = products.find(p => isPluralMatch(p.name, name));
+      if (existing) {
+        showToast(`El producto "${name}" ya se encuentra disponible`);
+        setSaving(false);
+        onClose();
+        return;
+      }
+    }
+
     const data = {
       name,
       description: description || null,
@@ -142,6 +189,7 @@ function ProductForm({ product, categories, onSave, onClose }: { product: Produc
       await supabase.from('products').update(data).eq('id', product.id);
     } else {
       await supabase.from('products').insert(data);
+      showToast(`Producto "${name}" creado exitosamente`);
     }
     onSave();
   };
@@ -194,7 +242,7 @@ function ProductForm({ product, categories, onSave, onClose }: { product: Produc
   );
 }
 
-function CategoryForm({ category, onSave, onClose }: { category: Category | null; onSave: () => void; onClose: () => void }) {
+function CategoryForm({ category, categories, onSave, onClose, showToast, isPluralMatch }: { category: Category | null; categories: Category[]; onSave: () => void; onClose: () => void; showToast: (msg: string) => void; isPluralMatch: (a: string, b: string) => boolean }) {
   const [name, setName] = useState(category?.name || '');
   const [description, setDescription] = useState(category?.description || '');
   const [displayOrder, setDisplayOrder] = useState(category?.display_order || 0);
@@ -203,6 +251,17 @@ function CategoryForm({ category, onSave, onClose }: { category: Category | null
 
   const handleSave = async () => {
     setSaving(true);
+
+    if (!category) {
+      const existing = categories.find(c => isPluralMatch(c.name, name));
+      if (existing) {
+        showToast(`La categoría "${name}" ya se encuentra disponible`);
+        setSaving(false);
+        onClose();
+        return;
+      }
+    }
+
     const data = {
       name,
       description: description || null,
@@ -214,6 +273,7 @@ function CategoryForm({ category, onSave, onClose }: { category: Category | null
       await supabase.from('categories').update(data).eq('id', category.id);
     } else {
       await supabase.from('categories').insert(data);
+      showToast(`Categoría "${name}" creada exitosamente`);
     }
     onSave();
   };
